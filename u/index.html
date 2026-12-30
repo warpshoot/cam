@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>cam — unified</title>
+<meta name="theme-color" content="#000000">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { height:100%; background:#000; color:#fff; font-family:'Helvetica Neue', Arial, sans-serif; overflow:hidden; overscroll-behavior:none; }
+  #app { position:fixed; inset:0; display:flex; flex-direction:column; }
+  /* mode selector */
+  #modeBar { position:absolute; top:calc(env(safe-area-inset-top,0px) + 10px); left:0; right:0; display:flex; justify-content:center; gap:6px; z-index:30; transition:opacity .25s; }
+  .mode-pill { background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.25); color:#fff; font-size:11px; font-weight:700; letter-spacing:.14em; padding:7px 14px; border-radius:999px; cursor:pointer; backdrop-filter:blur(6px); }
+  .mode-pill.on { background:#fff; color:#000; border-color:#fff; }
+  .mode-pill.soon { opacity:.35; border-style:dashed; }
+  .mode-pill.soon::after { content:' SOON'; font-size:8px; letter-spacing:.08em; }
+  /* stage */
+  #stage { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:#000; }
+  #out { max-width:100vw; max-height:100vh; display:block; }
+  #status { position:absolute; top:calc(env(safe-area-inset-top,0px) + 52px); left:14px; font-size:10px; font-weight:700; letter-spacing:.22em; color:rgba(255,255,255,.55); z-index:25; }
+  #status.live { color:#ff3b30; }
+  #status.frozen { color:#ffd60a; }
+  #status.image { color:#64d2ff; }
+  /* bottom controls */
+  #controls { position:absolute; left:0; right:0; bottom:calc(env(safe-area-inset-bottom,0px) + 14px); display:flex; align-items:center; justify-content:space-between; padding:0 26px; z-index:30; transition:opacity .25s; }
+  .side-btn { width:52px; height:52px; border-radius:50%; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.3); color:#fff; font-size:10px; font-weight:700; letter-spacing:.1em; cursor:pointer; display:flex; align-items:center; justify-content:center; backdrop-filter:blur(6px); }
+  .side-btn:disabled { opacity:.3; }
+  .side-btn:active { transform:scale(.94); }
+  #shutter { width:74px; height:74px; border-radius:50%; background:transparent; border:4px solid #fff; cursor:pointer; position:relative; flex:none; }
+  #shutter::after { content:''; position:absolute; inset:5px; border-radius:50%; background:#fff; transition:transform .12s, background .12s; }
+  #shutter:active::after { transform:scale(.88); }
+  #shutter.frozen::after { background:#ffd60a; }
+  /* settings */
+  #settingsBtn { position:absolute; right:14px; top:calc(env(safe-area-inset-top,0px) + 48px); z-index:31; width:40px; height:40px; border-radius:50%; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.3); color:#fff; font-size:16px; cursor:pointer; backdrop-filter:blur(6px); }
+  #settingsBtn.active { background:#fff; color:#000; }
+  #panel { position:absolute; left:0; right:0; bottom:0; max-height:52vh; overflow-y:auto; background:rgba(12,12,12,.92); backdrop-filter:blur(14px); border-top:1px solid rgba(255,255,255,.15); padding:16px 20px calc(env(safe-area-inset-bottom,0px) + 20px); transform:translateY(105%); transition:transform .28s cubic-bezier(.32,.72,.24,1); z-index:40; }
+  #panel.open { transform:translateY(0); }
+  .p-group { margin-bottom:14px; }
+  .p-label { font-size:10px; font-weight:700; letter-spacing:.2em; color:rgba(255,255,255,.5); margin-bottom:7px; display:flex; justify-content:space-between; }
+  .p-label .val { color:#fff; letter-spacing:.05em; }
+  .p-pills { display:flex; flex-wrap:wrap; gap:6px; }
+  .p-pill { background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.25); color:#fff; font-size:10px; font-weight:700; letter-spacing:.08em; padding:6px 11px; border-radius:999px; cursor:pointer; }
+  .p-pill.on { background:#fff; color:#000; border-color:#fff; }
+  input[type=range] { width:100%; accent-color:#fff; height:28px; }
+  .p-toggle-row { display:flex; gap:6px; }
+  /* start overlay */
+  #startScreen { position:absolute; inset:0; background:#000; z-index:50; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:24px; text-align:center; }
+  #startScreen h1 { font-size:15px; font-weight:700; letter-spacing:.42em; text-indent:.42em; }
+  #startScreen .sub { font-size:10px; letter-spacing:.24em; color:rgba(255,255,255,.45); margin-bottom:16px; }
+  .start-btn { width:200px; padding:15px 0; border-radius:999px; border:1px solid #fff; background:#fff; color:#000; font-size:12px; font-weight:700; letter-spacing:.26em; text-indent:.26em; cursor:pointer; }
+  .start-btn.ghost { background:transparent; color:#fff; }
+  #startError { display:none; max-width:320px; font-size:11px; line-height:1.7; color:#ffb4ae; letter-spacing:.04em; }
+  /* save modal */
+  #modal { position:absolute; inset:0; background:rgba(0,0,0,.88); z-index:60; display:none; flex-direction:column; align-items:center; justify-content:center; gap:16px; padding:20px; }
+  #modal.visible { display:flex; }
+  #modalPreview { max-width:88vw; max-height:58vh; border:1px solid rgba(255,255,255,.25); }
+  .modal-row { display:flex; gap:10px; }
+  .modal-btn { padding:12px 26px; border-radius:999px; border:1px solid #fff; background:#fff; color:#000; font-size:11px; font-weight:700; letter-spacing:.18em; cursor:pointer; }
+  .modal-btn.ghost { background:transparent; color:#fff; }
+  body.ui-hidden #modeBar, body.ui-hidden #controls, body.ui-hidden #settingsBtn, body.ui-hidden #status { opacity:0; pointer-events:none; }
+  #toast { position:absolute; left:50%; bottom:120px; transform:translateX(-50%) translateY(8px); background:rgba(255,255,255,.94); color:#000; font-size:11px; font-weight:700; letter-spacing:.12em; padding:9px 18px; border-radius:999px; opacity:0; transition:.25s; z-index:70; pointer-events:none; }
+  #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage"><canvas id="out"></canvas></div>
+  <div id="modeBar"></div>
+  <div id="status">STANDBY</div>
+  <button id="settingsBtn" aria-label="settings">&#9881;</button>
+  <div id="controls">
+    <button class="side-btn" id="imgBtn">IMG</button>
+    <button id="shutter" aria-label="shutter"></button>
+    <button class="side-btn" id="saveBtn" disabled>SAVE</button>
+  </div>
+  <div id="panel"></div>
+  <div id="startScreen">
+    <h1>CAM</h1>
+    <div class="sub">UNIFIED CAMERA</div>
+    <button class="start-btn" id="startCamBtn">CAM</button>
+    <button class="start-btn ghost" id="startImgBtn">IMG</button>
+    <div id="startError"></div>
+  </div>
+  <div id="modal">
+    <canvas id="modalPreview"></canvas>
+    <div class="modal-row">
+      <button class="modal-btn ghost" id="modalCloseBtn">CLOSE</button>
+      <button class="modal-btn ghost" id="modalCopyBtn">COPY</button>
+      <button class="modal-btn" id="modalSaveBtn">PNG</button>
+    </div>
+  </div>
+  <div id="toast"></div>
+  <input type="file" id="fileInput" accept="image/*" style="display:none">
+  <video id="videoFeed" playsinline autoplay muted style="display:none"></video>
+</div>
+<script>
+'use strict';
+/* ================= CORE ================= */
+const video = document.getElementById('videoFeed');
+const out = document.getElementById('out');
+const sampleC = document.createElement('canvas');
+const frozenC = document.createElement('canvas');
+let stream = null, facing = 'environment';
+let sourceMode = null;            // 'cam' | 'img'
+let loadedImage = null;
+let frozen = false;
+let crop = { x:.5, y:.5, zoom:1 };
+let raf = null, lastFrameAt = 0;
+
+const RENDERERS = {};             // filled below
+const ORDER = ['pixel','poly','ascii','edge'];
+const SOON = { ascii:true, edge:true };
+let curMode = new URLSearchParams(location.search).get('mode') || 'pixel';
+if (!ORDER.includes(curMode) || SOON[curMode]) curMode = 'pixel';
+const params = {};                // mode -> {key:value}
+const states = {};                // mode -> renderer state
+
+function loadParams(mode, defs) {
+  const p = {};
+  defs.forEach(d => p[d.key] = d.val);
+  try {
+    const saved = JSON.parse(localStorage.getItem('camu.params.' + mode) || 'null');
+    if (saved) defs.forEach(d => { if (saved[d.key] !== undefined) p[d.key] = saved[d.key]; });
+  } catch(e) {}
+  params[mode] = p;
+}
+function saveParams(mode) {
+  try { localStorage.setItem('camu.params.' + mode, JSON.stringify(params[mode])); } catch(e) {}
+}
+function setStatus(t, cls) {
+  const el = document.getElementById('status');
+  el.textContent = t; el.className = cls || '';
+}
+let toastTimer = null;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 1600);
+}
+
+/* ---- source sampling: draw current source cover-cropped into c (w x h) ---- */
+function sampleTo(c, w, h) {
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  let src, sw, sh;
+  if (sourceMode === 'img' && loadedImage) { src = loadedImage; sw = loadedImage.naturalWidth; sh = loadedImage.naturalHeight; }
+  else if (frozen) { src = frozenC; sw = frozenC.width; sh = frozenC.height; }
+  else { src = video; sw = video.videoWidth; sh = video.videoHeight; }
+  if (!sw || !sh) return false;
+  const fit = Math.min(w / sw, h / sh);
+  const vw = w / (crop.zoom * fit), vh = h / (crop.zoom * fit);
+  const sx = crop.x * sw - vw / 2, sy = crop.y * sh - vh / 2;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+  ctx.save();
+  if (sourceMode === 'cam' && !frozen && facing === 'user') { ctx.translate(w, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(src, sx, sy, vw, vh, 0, 0, w, h);
+  ctx.restore();
+  return true;
+}
+function viewAspect() { return window.innerWidth / window.innerHeight; }
+
+/* ---- main loop: ONE camera, renderers only draw ---- */
+function loop() {
+  raf = requestAnimationFrame(loop);
+  const R = RENDERERS[curMode];
+  if (!R || !sourceMode) return;
+  if (sourceMode === 'cam' && !frozen && !video.videoWidth) return;
+  R.render(api, out, params[curMode], states[curMode]);
+}
+const api = { sampleTo, viewAspect, isFrozen: () => frozen, isImg: () => sourceMode === 'img' };
+
+function renderOnce() {
+  const R = RENDERERS[curMode];
+  if (R && sourceMode) R.render(api, out, params[curMode], states[curMode]);
+}
+
+/* ---- camera: acquired ONCE for the whole app ---- */
+async function startCamera() {
+  hideStartError();
+  try {
+    if (!stream) {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      video.srcObject = stream;
+    }
+    await video.play();
+    sourceMode = 'cam'; loadedImage = null; frozen = false;
+    crop = { x:.5, y:.5, zoom:1 };
+    document.getElementById('startScreen').style.display = 'none';
+    setStatus('LIVE', 'live'); syncChrome();
+    if (!raf) loop();
+  } catch (e) {
+    showStartError('Camera could not be started. Check the browser permission for this site (address bar / site settings), then try again. You can also load an image with IMG.');
+  }
+}
+function showStartError(msg) {
+  const el = document.getElementById('startError');
+  el.textContent = msg; el.style.display = 'block';
+  document.getElementById('startScreen').style.display = 'flex';
+}
+function hideStartError() { document.getElementById('startError').style.display = 'none'; }
+
+/* ---- image loading ---- */
+const fileInput = document.getElementById('fileInput');
+function pickImage() { fileInput.click(); }
+fileInput.addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    loadedImage = img; sourceMode = 'img'; frozen = false;
+    crop = { x:.5, y:.5, zoom:1 };
+    document.getElementById('startScreen').style.display = 'none';
+    setStatus('IMAGE', 'image'); syncChrome(); renderOnce();
+  };
+  img.src = URL.createObjectURL(f);
+  fileInput.value = '';
+});
+
+/* ---- freeze / shutter ---- */
+const shutter = document.getElementById('shutter');
+function freezeFrame() {
+  // snapshot the RAW source once; renderers re-render from it while frozen
+  const vw = sourceMode === 'img' ? loadedImage.naturalWidth : video.videoWidth;
+  const vh = sourceMode === 'img' ? loadedImage.naturalHeight : video.videoHeight;
+  if (!vw) return;
+  const scale = Math.min(1, 1280 / vw);
+  frozenC.width = Math.round(vw * scale); frozenC.height = Math.round(vh * scale);
+  const fc = frozenC.getContext('2d');
+  if (sourceMode === 'cam' && facing === 'user') { fc.translate(frozenC.width, 0); fc.scale(-1, 1); }
+  fc.drawImage(sourceMode === 'img' ? loadedImage : video, 0, 0, frozenC.width, frozenC.height);
+  frozen = true;
+}
+shutter.addEventListener('click', () => {
+  if (!sourceMode) return;
+  if (sourceMode === 'cam' && !frozen) { freezeFrame(); setStatus('FROZEN', 'frozen'); }
+  else if (frozen) { frozen = false; setStatus(sourceMode === 'img' ? 'IMAGE' : 'LIVE', sourceMode === 'img' ? 'image' : 'live'); }
+  syncChrome(); renderOnce();
+});
+
+/* ---- save modal ---- */
+const modal = document.getElementById('modal');
+document.getElementById('saveBtn').addEventListener('click', () => {
+  const mp = document.getElementById('modalPreview');
+  mp.width = out.width; mp.height = out.height;
+  mp.getContext('2d').drawImage(out, 0, 0);
+  modal.classList.add('visible');
+});
+document.getElementById('modalCloseBtn').addEventListener('click', () => modal.classList.remove('visible'));
+document.getElementById('modalSaveBtn').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.download = 'cam-' + curMode + '-' + Date.now() + '.png';
+  a.href = document.getElementById('modalPreview').toDataURL('image/png');
+  a.click(); toast('SAVED');
+});
+document.getElementById('modalCopyBtn').addEventListener('click', async () => {
+  try {
+    const blob = await new Promise(r => document.getElementById('modalPreview').toBlob(r, 'image/png'));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    toast('COPIED');
+  } catch (e) { toast('COPY N/A'); }
+});
+
+/* ---- chrome: mode bar / buttons ---- */
+const modeBar = document.getElementById('modeBar');
+ORDER.forEach(id => {
+  const b = document.createElement('button');
+  b.className = 'mode-pill' + (SOON[id] ? ' soon' : '') + (id === curMode ? ' on' : '');
+  b.textContent = id.toUpperCase();
+  b.dataset.mode = id;
+  b.addEventListener('click', () => { if (!SOON[id]) setMode(id); });
+  modeBar.appendChild(b);
+});
+function setMode(id) {
+  if (id === curMode || SOON[id]) return;
+  curMode = id;
+  modeBar.querySelectorAll('.mode-pill').forEach(b => b.classList.toggle('on', b.dataset.mode === id));
+  const url = new URL(location.href); url.searchParams.set('mode', id); history.replaceState(null, '', url);
+  buildPanel(); renderOnce();
+}
+function syncChrome() {
+  shutter.classList.toggle('frozen', frozen);
+  document.getElementById('saveBtn').disabled = !(sourceMode === 'img' || frozen);
+  document.getElementById('imgBtn').textContent = sourceMode === 'img' ? 'CAM' : 'IMG';
+}
+document.getElementById('imgBtn').addEventListener('click', () => {
+  if (sourceMode === 'img') {
+    loadedImage = null; frozen = false;
+    if (stream) { sourceMode = 'cam'; setStatus('LIVE', 'live'); syncChrome(); }
+    else { document.getElementById('startScreen').style.display = 'flex'; startCamera(); }
+  }
+  else pickImage();
+});
+document.getElementById('startCamBtn').addEventListener('click', startCamera);
+document.getElementById('startImgBtn').addEventListener('click', pickImage);
+
+/* ---- settings panel: AUTO-GENERATED from renderer param defs ---- */
+const panel = document.getElementById('panel');
+const settingsBtn = document.getElementById('settingsBtn');
+settingsBtn.addEventListener('click', () => {
+  const open = panel.classList.toggle('open');
+  settingsBtn.classList.toggle('active', open);
+});
+function fmtVal(d, v) { return d.fmt ? d.fmt(v) : String(v); }
+function buildPanel() {
+  panel.innerHTML = '';
+  const R = RENDERERS[curMode]; if (!R) return;
+  const p = params[curMode];
+  R.params.forEach(d => {
+    const g = document.createElement('div'); g.className = 'p-group';
+    if (d.type === 'range') {
+      const lab = document.createElement('div'); lab.className = 'p-label';
+      lab.innerHTML = '<span>' + d.label + '</span><span class="val">' + fmtVal(d, p[d.key]) + '</span>';
+      const inp = document.createElement('input');
+      inp.type = 'range'; inp.min = d.min; inp.max = d.max; inp.step = d.step; inp.value = p[d.key];
+      inp.addEventListener('input', () => {
+        p[d.key] = parseFloat(inp.value);
+        lab.querySelector('.val').textContent = fmtVal(d, p[d.key]);
+        saveParams(curMode); renderOnce();
+      });
+      g.appendChild(lab); g.appendChild(inp);
+    } else if (d.type === 'pills' || d.type === 'toggle') {
+      const lab = document.createElement('div'); lab.className = 'p-label';
+      lab.innerHTML = '<span>' + d.label + '</span>';
+      const row = document.createElement('div'); row.className = 'p-pills';
+      const opts = d.type === 'toggle' ? [{ v:false, label:'OFF' }, { v:true, label:'ON' }] : d.options;
+      opts.forEach(o => {
+        const b = document.createElement('button');
+        b.className = 'p-pill' + (p[d.key] === o.v ? ' on' : '');
+        b.textContent = o.label;
+        b.addEventListener('click', () => {
+          p[d.key] = o.v;
+          row.querySelectorAll('.p-pill').forEach(x => x.classList.remove('on'));
+          b.classList.add('on');
+          saveParams(curMode); renderOnce();
+        });
+        row.appendChild(b);
+      });
+      g.appendChild(lab); g.appendChild(row);
+    }
+    panel.appendChild(g);
+  });
+}
+
+/* ---- gestures: swipe = mode, drag = pan, wheel = zoom, long-press = hide UI ---- */
+const stage = document.getElementById('stage');
+let touchX = null, touchY = null, lpTimer = null;
+stage.addEventListener('touchstart', e => {
+  const t = e.touches[0]; touchX = t.clientX; touchY = t.clientY;
+  lpTimer = setTimeout(() => document.body.classList.add('ui-hidden'), 550);
+}, { passive:true });
+stage.addEventListener('touchmove', e => { clearTimeout(lpTimer); }, { passive:true });
+stage.addEventListener('touchend', e => {
+  clearTimeout(lpTimer);
+  if (document.body.classList.contains('ui-hidden')) { document.body.classList.remove('ui-hidden'); touchX = null; return; }
+  if (touchX === null) return;
+  const t = e.changedTouches[0], dx = t.clientX - touchX, dy = t.clientY - touchY;
+  if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+    const enabled = ORDER.filter(id => !SOON[id]);
+    let i = enabled.indexOf(curMode);
+    i = dx < 0 ? Math.min(enabled.length - 1, i + 1) : Math.max(0, i - 1);
+    setMode(enabled[i]);
+  } else if (sourceMode === 'img' && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+    crop.x = Math.min(1, Math.max(0, crop.x - dx / window.innerWidth));
+    crop.y = Math.min(1, Math.max(0, crop.y - dy / window.innerHeight));
+    renderOnce();
+  }
+  touchX = null;
+}, { passive:true });
+stage.addEventListener('wheel', e => {
+  if (sourceMode !== 'img') return;
+  e.preventDefault();
+  crop.zoom = Math.min(8, Math.max(.25, crop.zoom * (e.deltaY > 0 ? .9 : 1.1)));
+  renderOnce();
+}, { passive:false });
+window.addEventListener('resize', renderOnce);
+
+/* ================= RENDERER: PIXEL (ported from pxlcam) ================= */
+(function () {
+  const PALETTES = {
+    full:   { colors: null },
+    gb:     { colors: ['#0f380f','#306230','#8bac0f','#9bbc0f'] },
+    gbp:    { colors: ['#1a1a1a','#545454','#a8a8a8','#e0e0e0'] },
+    cga:    { colors: ['#000000','#55ffff','#ff55ff','#ffffff'] },
+    amber:  { colors: ['#1a0800','#6b3000','#c76b00','#ffb000'] },
+    vboy:   { colors: ['#000000','#550000','#aa0000','#ff0000'] },
+    pastel: { colors: ['#332941','#a98fba','#e8c8d4','#fef4e0'] },
+    fc:     { colors: ['#7C7C7C','#0000FC','#0000BC','#4428BC','#940084','#A80020','#A81000','#881400','#503000','#007800','#006800','#005800','#004058','#000000','#BCBCBC','#0078F8','#0058F8','#6844FC','#D800CC','#E40058','#F83800','#E45C10','#AC7C00','#00B800','#00A800','#00A844','#008888','#F8F8F8','#3CBCFC','#6888FC','#9878F8','#F878F8','#F85898','#F87858','#FCA044','#F8B800','#B8F818','#58D854','#58F898','#00E8D8','#787878','#FCFCFC','#A4E4FC','#B8B8F8','#D8B8F8','#F8B8F8','#F8A4C0','#F0D0B0','#FCE0A8','#F8D878','#D8F878','#B8F8B8','#B8F8D8','#00FCFC','#F8D8F8'] },
+    sfc:    { colors: null, quantize: 8 },
+    mac:    { colors: null, quantize: 6 },
+    sea:    { colors: ['#07253b','#0e6064','#4daa88','#d4f0be'] }
+  };
+  const BAYER4 = [[0,8,2,10],[12,4,14,6],[3,11,1,9],[15,7,13,5]];
+  function hexToRgb(hex) { const v = parseInt(hex.slice(1), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; }
+  function nearest(r, g, b, pal) {
+    let bd = Infinity, best = pal[0];
+    for (const c of pal) { const dr = r - c[0], dg = g - c[1], db = b - c[2]; const d = dr*dr + dg*dg + db*db; if (d < bd) { bd = d; best = c; } }
+    return best;
+  }
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    let h, s, l = (mx + mn) / 2;
+    if (mx === mn) { h = s = 0; } else {
+      const d = mx - mn;
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      if (mx === r) h = (g - b) / d + (g < b ? 6 : 0); else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4;
+      h /= 6;
+    }
+    return [h * 360, s, l];
+  }
+  function hue2rgb(p, q, t) {
+    if (t < 0) t += 1; if (t > 1) t -= 1;
+    if (t < 1/6) return p + (q - p) * 6 * t;
+    if (t < 1/2) return q;
+    if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+    return p;
+  }
+  function hslToRgb(h, s, l) {
+    let r, g, b; h /= 360;
+    if (s === 0) { r = g = b = l; } else {
+      const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+      r = hue2rgb(p, q, h + 1/3); g = hue2rgb(p, q, h); b = hue2rgb(p, q, h - 1/3);
+    }
+    return [r * 255, g * 255, b * 255];
+  }
+  const small = document.createElement('canvas');
+  RENDERERS.pixel = {
+    name: 'PIXEL',
+    params: [
+      { key:'palette', label:'PALETTE', type:'pills', val:'gb', options: Object.keys(PALETTES).map(k => ({ v:k, label:k.toUpperCase() })) },
+      { key:'res', label:'RESOLUTION', type:'pills', val:64, options:[32,64,96,128].map(v => ({ v, label:String(v) })) },
+      { key:'dither', label:'DITHER', type:'toggle', val:false },
+      { key:'grid', label:'GRID', type:'toggle', val:false },
+      { key:'bright', label:'BRIGHT', type:'range', min:-100, max:100, step:1, val:0 },
+      { key:'cont', label:'CONTRAST', type:'range', min:.5, max:2, step:.05, val:1, fmt:v => v.toFixed(2) },
+      { key:'sat', label:'SATURATION', type:'range', min:0, max:2, step:.05, val:1, fmt:v => v.toFixed(2) },
+      { key:'hue', label:'HUE', type:'range', min:-180, max:180, step:1, val:0 }
+    ],
+    createState() { return { sample: document.createElement('canvas') }; },
+    render(api, out, p, st) {
+      const va = api.viewAspect();
+      const res = p.res;
+      const resW = va >= 1 ? Math.round(res * va) : res;
+      const resH = va >= 1 ? res : Math.round(res / va);
+      if (!api.sampleTo(st.sample, resW, resH)) return;
+      const sctx = st.sample.getContext('2d');
+      const img = sctx.getImageData(0, 0, resW, resH);
+      const data = img.data;
+      const pal = PALETTES[p.palette];
+      const rgbPal = pal.colors ? pal.colors.map(hexToRgb) : null;
+      for (let y = 0; y < resH; y++) for (let x = 0; x < resW; x++) {
+        const i = (y * resW + x) * 4;
+        let r = data[i], g = data[i+1], b = data[i+2];
+        r = Math.max(0, Math.min(255, ((r / 255 - .5) * p.cont + .5) * 255 + p.bright));
+        g = Math.max(0, Math.min(255, ((g / 255 - .5) * p.cont + .5) * 255 + p.bright));
+        b = Math.max(0, Math.min(255, ((b / 255 - .5) * p.cont + .5) * 255 + p.bright));
+        if (rgbPal) {
+          let m;
+          if (p.dither) {
+            const t = (BAYER4[y % 4][x % 4] / 16 - .5) * 64;
+            m = nearest(Math.max(0, Math.min(255, r + t)), Math.max(0, Math.min(255, g + t)), Math.max(0, Math.min(255, b + t)), rgbPal);
+          } else m = nearest(r, g, b, rgbPal);
+          r = m[0]; g = m[1]; b = m[2];
+        } else if (pal.quantize) {
+          const q = pal.quantize - 1;
+          if (p.dither) {
+            const t = (BAYER4[y % 4][x % 4] / 16 - .5) * (255 / q);
+            r = Math.max(0, Math.min(255, r + t)); g = Math.max(0, Math.min(255, g + t)); b = Math.max(0, Math.min(255, b + t));
+          }
+          r = Math.round((Math.round(r / 255 * q) / q) * 255);
+          g = Math.round((Math.round(g / 255 * q) / q) * 255);
+          b = Math.round((Math.round(b / 255 * q) / q) * 255);
+        }
+        if (p.sat !== 1 || p.hue !== 0) {
+          const hsl = rgbToHsl(r, g, b);
+          if (p.hue !== 0) { hsl[0] = (hsl[0] + p.hue) % 360; if (hsl[0] < 0) hsl[0] += 360; }
+          if (p.sat !== 1) hsl[1] = Math.max(0, Math.min(1, hsl[1] * p.sat));
+          const rgb = hslToRgb(hsl[0], hsl[1], hsl[2]);
+          r = rgb[0]; g = rgb[1]; b = rgb[2];
+        }
+        data[i] = r; data[i+1] = g; data[i+2] = b;
+      }
+      small.width = resW; small.height = resH;
+      small.getContext('2d').putImageData(img, 0, 0);
+      const scale = Math.max(1, Math.round(1080 / Math.max(resW, resH)));
+      out.width = resW * scale; out.height = resH * scale;
+      const octx = out.getContext('2d');
+      octx.imageSmoothingEnabled = false;
+      octx.fillStyle = '#000'; octx.fillRect(0, 0, out.width, out.height);
+      octx.drawImage(small, 0, 0, out.width, out.height);
+      if (p.grid) {
+        octx.strokeStyle = 'rgba(0,0,0,0.20)'; octx.lineWidth = 1; octx.beginPath();
+        for (let x = 1; x < resW; x++) { octx.moveTo(x * scale + .5, 0); octx.lineTo(x * scale + .5, out.height); }
+        for (let y = 1; y < resH; y++) { octx.moveTo(0, y * scale + .5); octx.lineTo(out.width, y * scale + .5); }
+        octx.stroke();
+      }
+    }
+  };
+})();
+
+/* ================= RENDERER: POLY (ported from polycam) ================= */
+(function () {
+  function hash2(x, y) { let h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return h - Math.floor(h); }
+  function circum(ax, ay, bx, by, cx, cy) {
+    const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if (Math.abs(d) < 1e-9) return null;
+    const ux = ((ax*ax + ay*ay) * (by - cy) + (bx*bx + by*by) * (cy - ay) + (cx*cx + cy*cy) * (ay - by)) / d;
+    const uy = ((ax*ax + ay*ay) * (cx - bx) + (bx*bx + by*by) * (ax - cx) + (cx*cx + cy*cy) * (bx - ax)) / d;
+    const dx = ux - ax, dy = uy - ay;
+    return { x: ux, y: uy, r2: dx*dx + dy*dy };
+  }
+  function delaunay(pts, W, H) {
+    const M = Math.max(W, H) * 10;
+    const sp = [[-M, -M], [M, -M], [0, M * 1.5]];
+    let tris = [[sp[0], sp[1], sp[2]]];
+    const order = pts.map((p, i) => i).sort((a, b) => pts[a][0] - pts[b][0]);
+    const cache = new Map();
+    function circOf(t) {
+      let c = cache.get(t);
+      if (!c) { c = circum(t[0][0], t[0][1], t[1][0], t[1][1], t[2][0], t[2][1]); cache.set(t, c); }
+      return c;
+    }
+    for (const idx of order) {
+      const p = pts[idx], bad = [], poly = [];
+      for (const t of tris) {
+        const c = circOf(t);
+        if (!c) { bad.push(t); continue; }
+        if (p[0] > c.x + Math.sqrt(c.r2)) continue;
+        const dx = p[0] - c.x, dy = p[1] - c.y;
+        if (dx*dx + dy*dy < c.r2) bad.push(t);
+      }
+      const edgeCount = new Map();
+      for (const t of bad) for (let e = 0; e < 3; e++) {
+        const a = t[e], b = t[(e + 1) % 3];
+        const k = a[0] + ',' + a[1] + '|' + b[0] + ',' + b[1];
+        const rk = b[0] + ',' + b[1] + '|' + a[0] + ',' + a[1];
+        if (edgeCount.has(rk)) edgeCount.delete(rk); else edgeCount.set(k, [a, b]);
+      }
+      tris = tris.filter(t => !bad.includes(t));
+      edgeCount.forEach(([a, b]) => tris.push([a, b, p]));
+    }
+    return tris.filter(t => !t.some(v => sp.includes(v)));
+  }
+  function adjust(r, g, b, p) {
+    r = ((r / 255 - .5) * p.cont + .5) * 255 + p.bright;
+    g = ((g / 255 - .5) * p.cont + .5) * 255 + p.bright;
+    b = ((b / 255 - .5) * p.cont + .5) * 255 + p.bright;
+    const avg = (r + g + b) / 3;
+    r = avg + (r - avg) * p.sat; g = avg + (g - avg) * p.sat; b = avg + (b - avg) * p.sat;
+    return [Math.max(0, Math.min(255, r)) | 0, Math.max(0, Math.min(255, g)) | 0, Math.max(0, Math.min(255, b)) | 0];
+  }
+  RENDERERS.poly = {
+    name: 'POLY',
+    params: [
+      { key:'res', label:'POINTS', type:'range', min:200, max:2400, step:50, val:900 },
+      { key:'edge', label:'EDGE FOCUS', type:'range', min:0, max:.8, step:.05, val:.35, fmt:v => Math.round(v * 100) + '%' },
+      { key:'style', label:'STYLE', type:'pills', val:'fill', options:[{ v:'fill', label:'FILL' }, { v:'both', label:'BOTH' }, { v:'wire', label:'WIRE' }] },
+      { key:'bright', label:'BRIGHT', type:'range', min:-80, max:80, step:1, val:0 },
+      { key:'cont', label:'CONTRAST', type:'range', min:.5, max:2, step:.05, val:1, fmt:v => v.toFixed(2) },
+      { key:'sat', label:'SATURATION', type:'range', min:0, max:2, step:.05, val:1, fmt:v => v.toFixed(2) }
+    ],
+    createState() {
+      return { sample: document.createElement('canvas'), pts: null, tris: null, frame: 0, topoSkip: 1, sw: 0, sh: 0 };
+    },
+    render(api, out, p, st) {
+      const va = api.viewAspect();
+      const SW = 192, SH = Math.max(2, Math.round(SW / va));
+      if (!api.sampleTo(st.sample, SW, SH)) return;
+      const sctx = st.sample.getContext('2d');
+      const img = sctx.getImageData(0, 0, SW, SH).data;
+      const gray = new Float32Array(SW * SH), mag = new Float32Array(SW * SH);
+      for (let i = 0; i < SW * SH; i++) gray[i] = img[i*4] * .299 + img[i*4+1] * .587 + img[i*4+2] * .114;
+      let maxMag = 0.001;
+      for (let y = 1; y < SH - 1; y++) for (let x = 1; x < SW - 1; x++) {
+        const i = y * SW + x;
+        const gx = -gray[i-SW-1] - 2*gray[i-1] - gray[i+SW-1] + gray[i-SW+1] + 2*gray[i+1] + gray[i+SW+1];
+        const gy = -gray[i-SW-1] - 2*gray[i-SW] - gray[i-SW+1] + gray[i+SW-1] + 2*gray[i+SW] + gray[i+SW+1];
+        mag[i] = Math.abs(gx) + Math.abs(gy);
+        if (mag[i] > maxMag) maxMag = mag[i];
+      }
+      st.frame++;
+      const needTopo = !st.tris || st.sw !== SW || st.frame % st.topoSkip === 0;
+      if (needTopo) {
+        const t0 = performance.now();
+        const target = p.res;
+        const edgeTarget = Math.round(target * p.edge), baseTarget = target - edgeTarget;
+        const pts = [[0, 0], [SW - 1, 0], [0, SH - 1], [SW - 1, SH - 1]];
+        const step = Math.max(2, Math.round(Math.sqrt((SW * SH) / Math.max(1, baseTarget))));
+        for (let gy = step / 2; gy < SH; gy += step) for (let gx = step / 2; gx < SW; gx += step) {
+          pts.push([Math.min(SW - 1, Math.max(0, gx + (hash2(gx, gy) - .5) * step)),
+                    Math.min(SH - 1, Math.max(0, gy + (hash2(gy, gx) - .5) * step))]);
+        }
+        if (edgeTarget > 0) {
+          const cand = [];
+          for (let i = 0; i < SW * SH; i++) if (mag[i] > maxMag * .18) cand.push(i);
+          cand.sort((a, b) => (hash2(a % SW, (a / SW) | 0) - hash2(b % SW, (b / SW) | 0)));
+          const stride = Math.max(1, cand.length / edgeTarget);
+          for (let k = 0; k < cand.length && pts.length < target + step * 2; k += stride) {
+            const i = cand[Math.floor(k)];
+            pts.push([i % SW, (i / SW) | 0]);
+          }
+        }
+        st.tris = delaunay(pts, SW, SH);
+        st.pts = pts; st.sw = SW; st.sh = SH;
+        const dt = performance.now() - t0;
+        if (dt > 55 && st.topoSkip < 6) st.topoSkip++;
+        else if (dt < 18 && st.topoSkip > 1) st.topoSkip--;
+      }
+      const cw = window.innerWidth, ch = window.innerHeight;
+      const s = Math.min(1.5, 1500 / Math.max(cw, ch));
+      out.width = Math.round(cw * s); out.height = Math.round(ch * s);
+      const octx = out.getContext('2d');
+      const kx = out.width / SW, ky = out.height / SH;
+      octx.fillStyle = '#000'; octx.fillRect(0, 0, out.width, out.height);
+      const doFill = p.style !== 'wire', doStroke = p.style !== 'fill';
+      octx.lineWidth = Math.max(1, out.width / 900);
+      octx.lineJoin = 'round';
+      for (const t of st.tris) {
+        const cx = Math.min(SW - 1, Math.max(0, Math.round((t[0][0] + t[1][0] + t[2][0]) / 3)));
+        const cy = Math.min(SH - 1, Math.max(0, Math.round((t[0][1] + t[1][1] + t[2][1]) / 3)));
+        const i = (cy * SW + cx) * 4;
+        const c = adjust(img[i], img[i+1], img[i+2], p);
+        octx.beginPath();
+        octx.moveTo(t[0][0] * kx, t[0][1] * ky);
+        octx.lineTo(t[1][0] * kx, t[1][1] * ky);
+        octx.lineTo(t[2][0] * kx, t[2][1] * ky);
+        octx.closePath();
+        if (doFill) { octx.fillStyle = 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; octx.fill(); }
+        if (doStroke) { octx.strokeStyle = doFill ? 'rgba(0,0,0,0.55)' : 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; octx.stroke(); }
+      }
+    }
+  };
+})();
+
+/* ================= BOOT ================= */
+Object.keys(RENDERERS).forEach(id => { loadParams(id, RENDERERS[id].params); states[id] = RENDERERS[id].createState(); });
+buildPanel();
+syncChrome();
+</script>
+</body>
+</html>
