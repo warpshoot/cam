@@ -149,9 +149,13 @@ function sampleTo(c, w, h) {
   else if (frozen) { src = frozenC; sw = frozenC.width; sh = frozenC.height; }
   else { src = video; sw = video.videoWidth; sh = video.videoHeight; }
   if (!sw || !sh) return false;
-  const fit = Math.min(w / sw, h / sh);
-  const vw = w / (crop.zoom * fit), vh = h / (crop.zoom * fit);
-  const sx = crop.x * sw - vw / 2, sy = crop.y * sh - vh / 2;
+  // cover: scale so the source fills w x h, window always inside the source (no stretch, no bars)
+  const coverScale = Math.max(w / sw, h / sh) * crop.zoom;
+  let vw = w / coverScale, vh = h / coverScale;
+  if (vw > sw) { vw = sw; vh = h * sw / w; }
+  if (vh > sh) { vh = sh; vw = w * sh / h; }
+  const sx = Math.min(sw - vw, Math.max(0, crop.x * sw - vw / 2));
+  const sy = Math.min(sh - vh, Math.max(0, crop.y * sh - vh / 2));
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
   ctx.save();
   if (sourceMode === 'cam' && !frozen && facing === 'user') { ctx.translate(w, 0); ctx.scale(-1, 1); }
