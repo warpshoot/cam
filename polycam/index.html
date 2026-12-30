@@ -120,6 +120,13 @@
   </div>
 
   <div id="settingsPanel">
+    <div class="ctl"><label>STYLE</label>
+      <div id="styleGroup" style="display:flex;gap:8px;flex:1">
+        <button class="bar-btn style-btn" data-style="fill" style="flex:1">FILL</button>
+        <button class="bar-btn style-btn" data-style="both" style="flex:1">BOTH</button>
+        <button class="bar-btn style-btn" data-style="wire" style="flex:1">WIRE</button>
+      </div>
+    </div>
     <div class="ctl"><label>RES</label><input type="range" id="resSlider" min="200" max="2400" step="50" value="900"><output id="resVal">900</output></div>
     <div class="ctl"><label>EDGE</label><input type="range" id="edgeSlider" min="0" max="80" step="5" value="35"><output id="edgeVal">35%</output></div>
     <div class="ctl"><label>BRIGHT</label><input type="range" id="brightSlider" min="-100" max="100" step="1" value="0"><output id="brightVal">0</output></div>
@@ -150,7 +157,7 @@ const video = $('videoFeed'), sampleCanvas = $('sampleCanvas'), sctx = sampleCan
 const canvas = $('polyCanvas'), ctx = canvas.getContext('2d');
 const startOverlay = $('startOverlay'), statusEl = $('status'), hud = $('hud');
 
-const P = { res: 900, edge: 0.35, bright: 0, contrast: 0, sat: 0 };
+const P = { res: 900, edge: 0.35, bright: 0, contrast: 0, sat: 0, style: 'fill' }; // style: fill | both | wire
 let stream = null, animId = null, mode = 'none'; // 'cam' | 'img'
 let imgSource = null, flipped = false;
 let sampleW = 0, sampleH = 0;
@@ -294,7 +301,7 @@ function render(data) {
   const scale = Math.max(W / sampleW, H / sampleH);
   const ox = (W - sampleW * scale) / 2, oy = (H - sampleH * scale) / 2;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-  ctx.lineWidth = 1;
+  ctx.lineWidth = Math.max(1, scale * 0.22);
   for (let ti = 0; ti < tris.length; ti++) {
     const t = tris[ti];
     const a = pts[t[0]], b = pts[t[1]], c = pts[t[2]];
@@ -307,8 +314,15 @@ function render(data) {
     ctx.lineTo(ox + b.x * scale, oy + b.y * scale);
     ctx.lineTo(ox + c.x * scale, oy + c.y * scale);
     ctx.closePath();
-    ctx.fillStyle = fill; ctx.fill();
-    ctx.strokeStyle = fill; ctx.stroke();
+    if (P.style === 'wire') {
+      ctx.strokeStyle = fill; ctx.stroke();
+    } else if (P.style === 'both') {
+      ctx.fillStyle = fill; ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.stroke();
+    } else {
+      ctx.fillStyle = fill; ctx.fill();
+      ctx.strokeStyle = fill; ctx.stroke();
+    }
   }
 }
 function loop() {
@@ -396,6 +410,17 @@ $('modalCopyBtn').addEventListener('click', async () => {
 });
 
 /* ---------- settings ---------- */
+function syncStyleBtns() {
+  document.querySelectorAll('.style-btn').forEach(b => {
+    const on = b.dataset.style === P.style;
+    b.style.color = on ? '#ffcc00' : '#ccc';
+    b.style.borderColor = on ? '#ffcc00' : 'rgba(255,255,255,0.13)';
+  });
+}
+document.querySelectorAll('.style-btn').forEach(b => {
+  b.addEventListener('click', () => { P.style = b.dataset.style; syncStyleBtns(); refreshStatic(); });
+});
+syncStyleBtns();
 $('settingsBtn').addEventListener('click', () => $('settingsPanel').classList.toggle('open'));
 canvas.addEventListener('pointerdown', () => $('settingsPanel').classList.remove('open'));
 function bind(id, out, fmt, fn) {
