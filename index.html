@@ -164,6 +164,9 @@
     <div class="iframe-container" id="wrap-2">
       <iframe src="pxlcam/index.html" id="frame-pxlcam" allow="camera"></iframe>
     </div>
+    <div class="iframe-container" id="wrap-3">
+      <iframe src="polycam/index.html" id="frame-polycam" allow="camera"></iframe>
+    </div>
   </div>
 
   <button id="global-credit-btn">?</button>
@@ -192,6 +195,7 @@
       <button class="mode-btn active" data-index="0">ASCII</button>
       <button class="mode-btn" data-index="1">EDGE</button>
       <button class="mode-btn" data-index="2">PIXEL</button>
+      <button class="mode-btn" data-index="3">POLY</button>
     </div>
   </div>
 
@@ -211,7 +215,7 @@
     });
     
     let currentIndex = 0;
-    const TOTAL_APPS = 3;
+    const TOTAL_APPS = 4;
 
     // Center offset for the active mode text
     // We adjust the translateX of mode-selector so the active button is in the center.

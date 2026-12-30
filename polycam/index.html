@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>polycam</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&display=swap');
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root { --accent: #ffcc00; }
+  body {
+    background: #000; color: #fff; font-family: 'DM Mono', monospace;
+    overflow: hidden; width: 100vw; height: 100dvh;
+    -webkit-tap-highlight-color: transparent; user-select: none;
+  }
+  #viewfinder { position: fixed; inset: 0; }
+  #polyCanvas { width: 100%; height: 100%; display: block; }
+  #videoFeed, #sampleCanvas { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+  /* start overlay */
+  #startOverlay {
+    position: fixed; inset: 0; background: #000; z-index: 50;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  }
+  #startOverlay.hidden { display: none; }
+  #startOverlay .title { font-size: 15px; letter-spacing: 0.35em; color: #fff; margin-bottom: 10px; }
+  .start-btn {
+    width: 168px; padding: 13px 0; background: transparent; color: #fff;
+    border: 1px solid rgba(255,255,255,0.35); border-radius: 999px;
+    font-family: 'DM Mono', monospace; font-size: 13px; letter-spacing: 0.25em; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+  }
+  .start-btn:active { border-color: var(--accent); color: var(--accent); }
+  #status { position: absolute; bottom: 28px; font-size: 10px; color: #666; letter-spacing: 0.1em; }
+
+  /* top bar */
+  #topBar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+    padding: max(env(safe-area-inset-top), 12px) 16px 8px;
+    display: flex; justify-content: space-between; align-items: center;
+    opacity: 0; pointer-events: none; transition: opacity 0.3s;
+  }
+  #topBar.on { opacity: 1; pointer-events: auto; }
+  .bar-btn {
+    background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.13); color: #ccc;
+    backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
+    font-family: 'DM Mono', monospace; font-size: 11px; letter-spacing: 0.12em;
+    border-radius: 999px; padding: 8px 14px; cursor: pointer;
+  }
+  .bar-btn:active { border-color: var(--accent); color: var(--accent); }
+  #hud { font-size: 10px; color: rgba(255,255,255,0.55); letter-spacing: 0.08em; text-shadow: 0 1px 3px rgba(0,0,0,0.8); }
+
+  /* bottom bar */
+  #bottomBar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+    padding: 10px 20px max(env(safe-area-inset-bottom), 18px);
+    display: flex; justify-content: space-between; align-items: center;
+    opacity: 0; pointer-events: none; transition: opacity 0.3s;
+  }
+  #bottomBar.on { opacity: 1; pointer-events: auto; }
+  #shutterBtn {
+    width: 68px; height: 68px; border-radius: 50%;
+    border: 3px solid #fff; background: transparent; cursor: pointer; position: relative;
+  }
+  #shutterBtn::after {
+    content: ''; position: absolute; inset: 5px; border-radius: 50%; background: #fff;
+    transition: transform 0.1s;
+  }
+  #shutterBtn:active::after { transform: scale(0.85); }
+  .side-slot { width: 76px; display: flex; justify-content: center; }
+
+  /* settings */
+  #settingsPanel {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    background: rgba(8,8,8,0.92); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border-top: 1px solid rgba(255,255,255,0.13);
+    padding: 16px 22px max(env(safe-area-inset-bottom), 20px);
+    transform: translateY(105%); transition: transform 0.35s cubic-bezier(0.25,1,0.5,1);
+  }
+  #settingsPanel.open { transform: translateY(0); }
+  .ctl { display: flex; align-items: center; gap: 12px; margin: 11px 0; }
+  .ctl label { font-size: 11px; letter-spacing: 0.15em; color: #999; width: 58px; flex-shrink: 0; }
+  .ctl output { font-size: 11px; color: var(--accent); width: 44px; text-align: right; flex-shrink: 0; }
+  .ctl input[type=range] { flex: 1; accent-color: var(--accent); height: 22px; }
+
+  /* save modal */
+  #saveModal {
+    position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,0.88);
+    display: none; align-items: center; justify-content: center; flex-direction: column; gap: 16px; padding: 24px;
+  }
+  #saveModal.visible { display: flex; }
+  #modalPreview { max-width: 82vw; max-height: 62dvh; border: 1px solid rgba(255,255,255,0.2); }
+  .modal-row { display: flex; gap: 12px; }
+</style>
+</head>
+<body>
+  <div id="viewfinder">
+    <canvas id="polyCanvas"></canvas>
+    <video id="videoFeed" playsinline muted autoplay></video>
+    <canvas id="sampleCanvas"></canvas>
+  </div>
+
+  <div id="startOverlay">
+    <div class="title">POLY</div>
+    <button class="start-btn" id="startCamBtn">CAM</button>
+    <button class="start-btn" id="startImgBtn">IMG</button>
+    <div id="status">STANDBY</div>
+  </div>
+
+  <div id="topBar">
+    <button class="bar-btn" id="flipBtn">FLIP</button>
+    <div id="hud"></div>
+    <button class="bar-btn" id="settingsBtn">ADJUST</button>
+  </div>
+
+  <div id="bottomBar">
+    <div class="side-slot"><button class="bar-btn" id="imgBtn">IMG</button></div>
+    <button id="shutterBtn" aria-label="save"></button>
+    <div class="side-slot"><button class="bar-btn" id="camBtn">CAM</button></div>
+  </div>
+
+  <div id="settingsPanel">
+    <div class="ctl"><label>RES</label><input type="range" id="resSlider" min="200" max="2400" step="50" value="900"><output id="resVal">900</output></div>
+    <div class="ctl"><label>EDGE</label><input type="range" id="edgeSlider" min="0" max="80" step="5" value="35"><output id="edgeVal">35%</output></div>
+    <div class="ctl"><label>BRIGHT</label><input type="range" id="brightSlider" min="-100" max="100" step="1" value="0"><output id="brightVal">0</output></div>
+    <div class="ctl"><label>CONTST</label><input type="range" id="contrastSlider" min="-100" max="100" step="1" value="0"><output id="contrastVal">0</output></div>
+    <div class="ctl"><label>SATUR</label><input type="range" id="satSlider" min="-100" max="100" step="1" value="0"><output id="satVal">0</output></div>
+  </div>
+
+  <div id="saveModal">
+    <img id="modalPreview" alt="">
+    <div class="modal-row">
+      <button class="bar-btn" id="modalSaveBtn">SAVE</button>
+      <button class="bar-btn" id="modalCopyBtn">COPY</button>
+      <button class="bar-btn" id="modalCloseBtn">CLOSE</button>
+    </div>
+  </div>
+
+  <input type="file" id="fileInput" accept="image/*" style="display:none">
+<script>
+'use strict';
+/* polycam — low-poly camera. Vanilla JS, no libraries.
+   Pipeline: sample frame small -> Sobel edge map -> points (jittered grid + edge points)
+   -> Delaunay (Bowyer-Watson) -> flat-fill each triangle with its centroid colour.
+   Load fallback: if frame time stays high, topology rebuilds are skipped first
+   (colours keep updating every frame), then the point budget steps down. */
+
+const $ = id => document.getElementById(id);
+const video = $('videoFeed'), sampleCanvas = $('sampleCanvas'), sctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+const canvas = $('polyCanvas'), ctx = canvas.getContext('2d');
+const startOverlay = $('startOverlay'), statusEl = $('status'), hud = $('hud');
+
+const P = { res: 900, edge: 0.35, bright: 0, contrast: 0, sat: 0 };
+let stream = null, animId = null, mode = 'none'; // 'cam' | 'img'
+let imgSource = null, flipped = false;
+let sampleW = 0, sampleH = 0;
+let tris = [];            // flat index array into pts
+let pts = [];             // {x, y} in sample space
+let frame = 0, topoSkip = 1, resScale = 1;
+let emaMs = 16, lastHud = 0, lastTriMs = 0;
+window.__polyStats = { pts: 0, tris: 0, fps: 0, topoSkip: 1, resScale: 1, frames: 0 };
+
+function hash2(x, y) { let h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return h - Math.floor(h); }
+
+/* ---------- Delaunay (Bowyer-Watson) ---------- */
+function makeTri(all, a, b, c) {
+  const ax = all[a].x, ay = all[a].y, bx = all[b].x, by = all[b].y, cx = all[c].x, cy = all[c].y;
+  const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+  if (Math.abs(d) < 1e-12) return [a, b, c, 0, 0, -1];
+  const ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d;
+  const uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d;
+  const r2 = (ax - ux) * (ax - ux) + (ay - uy) * (ay - uy);
+  return [a, b, c, ux, uy, r2];
+}
+function delaunay(points, w, h) {
+  // supertriangle big enough to cover the frame; circumcircles are cached per triangle
+  const M = Math.max(w, h) * 20;
+  const all = points.concat([{ x: -M, y: -M }, { x: M, y: -M }, { x: 0, y: M }]);
+  const n = points.length, s0 = n, s1 = n + 1, s2 = n + 2;
+  let triangles = [makeTri(all, s0, s1, s2)];
+  const order = points.map((_, i) => i).sort((i, j) => points[i].x - points[j].x);
+  for (const pi of order) {
+    const px = points[pi].x, py = points[pi].y;
+    const bad = [];
+    for (let ti = 0; ti < triangles.length; ti++) {
+      const t = triangles[ti];
+      if (t[5] < 0) continue;
+      const dx = px - t[3], dy = py - t[4];
+      if (dx * dx + dy * dy < t[5] - 1e-9) bad.push(ti);
+    }
+    if (!bad.length) continue;
+    const edgeCount = new Map();
+    const addEdge = (a, b) => {
+      const k = a < b ? a * 100000 + b : b * 100000 + a;
+      edgeCount.set(k, (edgeCount.get(k) || 0) + 1);
+    };
+    const badSet = new Set(bad);
+    for (const ti of bad) { const t = triangles[ti]; addEdge(t[0], t[1]); addEdge(t[1], t[2]); addEdge(t[2], t[0]); }
+    triangles = triangles.filter((_, ti) => !badSet.has(ti));
+    for (const [k, c] of edgeCount) {
+      if (c !== 1) continue;
+      const a = Math.floor(k / 100000), b = k % 100000;
+      triangles.push(makeTri(all, a, b, pi));
+    }
+  }
+  return triangles.filter(t => t[0] < n && t[1] < n && t[2] < n).map(t => [t[0], t[1], t[2]]);
+}
+
+/* ---------- sampling ---------- */
+function fitSample(srcW, srcH) {
+  const targetW = 192;
+  sampleW = targetW;
+  sampleH = Math.max(2, Math.round(targetW * srcH / srcW));
+  if (sampleCanvas.width !== sampleW) { sampleCanvas.width = sampleW; sampleCanvas.height = sampleH; }
+}
+function drawSample() {
+  const src = mode === 'img' ? imgSource : video;
+  if (!src) return false;
+  const sw = mode === 'img' ? src.naturalWidth : src.videoWidth;
+  const sh = mode === 'img' ? src.naturalHeight : src.videoHeight;
+  if (!sw || !sh) return false;
+  fitSample(sw, sh);
+  sctx.save();
+  if (flipped && mode === 'cam') { sctx.translate(sampleW, 0); sctx.scale(-1, 1); }
+  sctx.drawImage(src, 0, 0, sampleW, sampleH);
+  sctx.restore();
+  return true;
+}
+function buildPoints(data) {
+  const w = sampleW, h = sampleH, n = w * h;
+  // Sobel magnitude
+  const gray = new Float32Array(n);
+  for (let i = 0; i < n; i++) gray[i] = data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114;
+  const mag = new Float32Array(n);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    const gx = -gray[i - w - 1] - 2 * gray[i - 1] - gray[i + w - 1] + gray[i - w + 1] + 2 * gray[i + 1] + gray[i + w + 1];
+    const gy = -gray[i - w - 1] - 2 * gray[i - w] - gray[i - w + 1] + gray[i + w - 1] + 2 * gray[i + w] + gray[i + w + 1];
+    mag[i] = Math.abs(gx) + Math.abs(gy);
+  }
+  const budget = Math.max(120, Math.round(P.res * resScale));
+  const edgeBudget = Math.round(budget * P.edge);
+  const gridBudget = budget - edgeBudget;
+  const out = [];
+  // jittered grid (stable jitter via hash so the mesh does not swim)
+  const cell = Math.sqrt((w * h) / Math.max(1, gridBudget));
+  const cols = Math.max(2, Math.round(w / cell)), rows = Math.max(2, Math.round(h / cell));
+  for (let gy = 0; gy <= rows; gy++) for (let gx = 0; gx <= cols; gx++) {
+    const onEdgeX = gx === 0 || gx === cols, onEdgeY = gy === 0 || gy === rows;
+    const jx = (onEdgeX ? 0 : (hash2(gx, gy) - 0.5) * cell * 0.9);
+    const jy = (onEdgeY ? 0 : (hash2(gy + 57, gx + 131) - 0.5) * cell * 0.9);
+    out.push({ x: Math.min(w - 0.01, Math.max(0, gx * (w / cols) + jx)), y: Math.min(h - 0.01, Math.max(0, gy * (h / rows) + jy)) });
+  }
+  // edge points: deterministic pick from strong-edge pixels (hash-ranked,
+  // so a static scene keeps a static mesh instead of shimmering)
+  if (edgeBudget > 0) {
+    const cand = [];
+    for (let i = 0; i < n; i++) if (mag[i] > 90) cand.push(i);
+    if (cand.length) {
+      cand.sort((a, b) => hash2(a % w, (a / w) | 0) - hash2(b % w, (b / w) | 0));
+      const take = Math.min(edgeBudget, cand.length);
+      for (let k = 0; k < take; k++) {
+        const idx = cand[k], ex = idx % w, ey = (idx / w) | 0;
+        out.push({ x: ex + (hash2(ex + 91, ey) - 0.5), y: ey + (hash2(ex, ey + 47) - 0.5) });
+      }
+    }
+  }
+  return out;
+}
+
+/* ---------- colour ---------- */
+function adjustColor(r, g, b) {
+  const c = P.contrast * 2.55;
+  const cf = (259 * (c + 255)) / (255 * (259 - c));
+  r = cf * (r - 128) + 128; g = cf * (g - 128) + 128; b = cf * (b - 128) + 128;
+  const br = P.bright * 2.55;
+  r += br; g += br; b += br;
+  if (P.sat !== 0) {
+    const s = 1 + P.sat / 100, lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    r = lum + (r - lum) * s; g = lum + (g - lum) * s; b = lum + (b - lum) * s;
+  }
+  return [r < 0 ? 0 : r > 255 ? 255 : r, g < 0 ? 0 : g > 255 ? 255 : g, b < 0 ? 0 : b > 255 ? 255 : b];
+}
+
+/* ---------- render ---------- */
+function sizeCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+}
+function render(data) {
+  sizeCanvas();
+  const W = canvas.width, H = canvas.height;
+  const scale = Math.max(W / sampleW, H / sampleH);
+  const ox = (W - sampleW * scale) / 2, oy = (H - sampleH * scale) / 2;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  ctx.lineWidth = 1;
+  for (let ti = 0; ti < tris.length; ti++) {
+    const t = tris[ti];
+    const a = pts[t[0]], b = pts[t[1]], c = pts[t[2]];
+    const cx = ((a.x + b.x + c.x) / 3) | 0, cy = ((a.y + b.y + c.y) / 3) | 0;
+    const ci = (Math.min(sampleH - 1, Math.max(0, cy)) * sampleW + Math.min(sampleW - 1, Math.max(0, cx))) * 4;
+    const col = adjustColor(data[ci], data[ci + 1], data[ci + 2]);
+    const fill = 'rgb(' + (col[0] | 0) + ',' + (col[1] | 0) + ',' + (col[2] | 0) + ')';
+    ctx.beginPath();
+    ctx.moveTo(ox + a.x * scale, oy + a.y * scale);
+    ctx.lineTo(ox + b.x * scale, oy + b.y * scale);
+    ctx.lineTo(ox + c.x * scale, oy + c.y * scale);
+    ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill();
+    ctx.strokeStyle = fill; ctx.stroke();
+  }
+}
+function loop() {
+  animId = requestAnimationFrame(loop);
+  const t0 = performance.now();
+  if (!drawSample()) return;
+  const img = sctx.getImageData(0, 0, sampleW, sampleH);
+  if (!tris.length || frame % topoSkip === 0 || mode === 'img') {
+    const ts = performance.now();
+    pts = buildPoints(img.data);
+    tris = delaunay(pts, sampleW, sampleH);
+    lastTriMs = performance.now() - ts;
+    if (mode === 'img') { /* static: rebuild only on demand */ }
+  }
+  render(img.data);
+  const ms = performance.now() - t0;
+  emaMs = emaMs * 0.9 + ms * 0.1;
+  frame++;
+  // adaptive load fallback
+  if (frame % 30 === 0) {
+    if (emaMs > 26 && topoSkip < 4) topoSkip++;
+    else if (emaMs > 26 && topoSkip >= 4 && resScale > 0.35) resScale = Math.max(0.35, resScale * 0.75);
+    else if (emaMs < 13 && topoSkip > 1) topoSkip--;
+    else if (emaMs < 13 && resScale < 1) resScale = Math.min(1, resScale * 1.25);
+  }
+  window.__polyStats = { pts: pts.length, tris: tris.length, fps: Math.round(1000 / Math.max(1, emaMs)), topoSkip, resScale: +resScale.toFixed(2), frames: frame, triMs: +lastTriMs.toFixed(1) };
+  if (t0 - lastHud > 500) { lastHud = t0; hud.textContent = pts.length + ' PTS / ' + tris.length + ' TRI / ' + window.__polyStats.fps + ' FPS'; }
+  if (mode === 'img') { cancelAnimationFrame(animId); animId = null; }
+}
+function startLoop() { if (!animId) { frame = 0; animId = requestAnimationFrame(loop); } }
+function stopLoop() { if (animId) cancelAnimationFrame(animId); animId = null; }
+function refreshStatic() { tris = []; if (mode === 'img') startLoop(); }
+
+/* ---------- camera / source ---------- */
+async function startCam() {
+  try {
+    statusEl.textContent = 'CAMERA…';
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: flipped ? 'user' : 'environment' }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+    mode = 'cam'; tris = [];
+    startOverlay.classList.add('hidden');
+    $('topBar').classList.add('on'); $('bottomBar').classList.add('on');
+    startLoop();
+  } catch (e) { statusEl.textContent = 'CAMERA ERROR'; }
+}
+function stopCam() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  video.srcObject = null;
+  if (mode === 'cam') mode = 'none';
+  stopLoop();
+}
+function loadImgFile(file) {
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const im = new Image();
+  im.onload = () => { imgSource = im; mode = 'img'; tris = []; startOverlay.classList.add('hidden'); $('topBar').classList.add('on'); $('bottomBar').classList.add('on'); startLoop(); };
+  im.src = url;
+}
+$('startCamBtn').addEventListener('click', startCam);
+$('camBtn').addEventListener('click', () => { if (mode !== 'cam') startCam(); });
+$('startImgBtn').addEventListener('click', () => $('fileInput').click());
+$('imgBtn').addEventListener('click', () => $('fileInput').click());
+$('fileInput').addEventListener('change', e => { loadImgFile(e.target.files[0]); e.target.value = ''; });
+$('flipBtn').addEventListener('click', async () => { flipped = !flipped; if (mode === 'cam') { stopCam(); await startCam(); } else refreshStatic(); });
+
+/* ---------- save ---------- */
+$('shutterBtn').addEventListener('click', () => {
+  const url = canvas.toDataURL('image/png');
+  $('modalPreview').src = url;
+  $('saveModal').classList.add('visible');
+});
+$('modalCloseBtn').addEventListener('click', () => $('saveModal').classList.remove('visible'));
+$('modalSaveBtn').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = $('modalPreview').src; a.download = 'polycam-' + Date.now() + '.png'; a.click();
+});
+$('modalCopyBtn').addEventListener('click', async () => {
+  try {
+    const blob = await (await fetch($('modalPreview').src)).blob();
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    $('modalCopyBtn').textContent = 'COPIED';
+    setTimeout(() => $('modalCopyBtn').textContent = 'COPY', 1200);
+  } catch (e) { $('modalCopyBtn').textContent = 'ERROR'; setTimeout(() => $('modalCopyBtn').textContent = 'COPY', 1200); }
+});
+
+/* ---------- settings ---------- */
+$('settingsBtn').addEventListener('click', () => $('settingsPanel').classList.toggle('open'));
+canvas.addEventListener('pointerdown', () => $('settingsPanel').classList.remove('open'));
+function bind(id, out, fmt, fn) {
+  $(id).addEventListener('input', e => { fn(parseFloat(e.target.value)); $(out).textContent = fmt(parseFloat(e.target.value)); refreshStatic(); });
+}
+bind('resSlider', 'resVal', v => v, v => { P.res = v; });
+bind('edgeSlider', 'edgeVal', v => v + '%', v => { P.edge = v / 100; });
+bind('brightSlider', 'brightVal', v => v, v => { P.bright = v; if (mode === 'img') refreshStatic(); });
+bind('contrastSlider', 'contrastVal', v => v, v => { P.contrast = v; if (mode === 'img') refreshStatic(); });
+bind('satSlider', 'satVal', v => v, v => { P.sat = v; if (mode === 'img') refreshStatic(); });
+
+/* ---------- gestures (swipe = mode switch via shell, long-press = hide UI) ---------- */
+let gX = 0, gY = 0, gT = 0, lpTimer = null, uiHidden = false;
+canvas.addEventListener('pointerdown', e => {
+  gX = e.clientX; gY = e.clientY; gT = performance.now();
+  lpTimer = setTimeout(() => {
+    uiHidden = !uiHidden;
+    $('topBar').style.opacity = uiHidden ? '0' : '';
+    $('bottomBar').style.opacity = uiHidden ? '0' : '';
+    parent.postMessage({ type: 'TOGGLE_UI', hidden: uiHidden }, '*');
+  }, 600);
+});
+canvas.addEventListener('pointerup', e => {
+  clearTimeout(lpTimer);
+  const dx = e.clientX - gX, dy = e.clientY - gY;
+  if (performance.now() - gT < 400 && Math.abs(dx) > 60 && Math.abs(dy) < 40) {
+    parent.postMessage({ type: 'SWIPE', direction: dx < 0 ? 'left' : 'right' }, '*');
+  }
+});
+canvas.addEventListener('pointercancel', () => clearTimeout(lpTimer));
+
+/* ---------- shell integration ---------- */
+window.addEventListener('message', e => {
+  if (!e.data) return;
+  if (e.data.type === 'CAMERA_ACTIVATE') { if (mode === 'cam' && stream) startLoop(); }
+  if (e.data.type === 'CAMERA_DEACTIVATE') stopLoop();
+});
+window.addEventListener('resize', refreshStatic);
+</script>
+</body>
+</html>
