@@ -6,6 +6,7 @@
 <title>cam — unified</title>
 <meta name="theme-color" content="#000000">
 <style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&display=swap');
   * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html, body { height:100%; background:#000; color:#fff; font-family:'Helvetica Neue', Arial, sans-serif; overflow:hidden; overscroll-behavior:none; }
   #app { position:fixed; inset:0; display:flex; flex-direction:column; }
@@ -110,7 +111,7 @@ let raf = null, lastFrameAt = 0;
 
 const RENDERERS = {};             // filled below
 const ORDER = ['pixel','poly','ascii','edge'];
-const SOON = { ascii:true, edge:true };
+const SOON = { edge:true };
 let curMode = new URLSearchParams(location.search).get('mode') || 'pixel';
 if (!ORDER.includes(curMode) || SOON[curMode]) curMode = 'pixel';
 const params = {};                // mode -> {key:value}
@@ -629,6 +630,91 @@ window.addEventListener('resize', renderOnce);
         if (doFill) { octx.fillStyle = 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; octx.fill(); }
         if (doStroke) { octx.strokeStyle = doFill ? 'rgba(0,0,0,0.55)' : 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; octx.stroke(); }
       }
+    }
+  };
+})();
+
+
+/* ================= RENDERER: ASCII (ported from aacam) ================= */
+(function () {
+  const CHAR_SETS = {
+    standard: ' .:-=+*#%@',
+    fine:     ' `.-\':_,^=;><+!rcxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$',
+    blocks:   ' ░▒▓█',
+    simple:   ' .+#@',
+    braille:  ' ⠁⠃⠇⡇⣇⣧⣷⣿',
+    jp:       ' ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ',
+    math:     ' +-=÷±∑√∞∫',
+    circles:  ' ・◦○◎◉●',
+    matrix:   ' 10ﾘｸｼｽﾄﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓ',
+    glitch:   ' ░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╚╔╩╦╠═╬╧',
+    kanji:    ' 九上代医吶阪励後峨荳偵溘翫薙縺縲繧繝譚'
+  };
+  const LABELS = { standard:'STANDARD', fine:'FINE', blocks:'BLOCKS', simple:'SIMPLE', braille:'BRAILLE', jp:'KATAKANA', math:'MATH', circles:'CIRCLES', matrix:'MATRIX', glitch:'GLITCH', kanji:'MOJIBAKE' };
+  const SCHEMES = {
+    dark:  { bg:'#000000', fg:'#cccccc' }, green: { bg:'#000000', fg:'#7fff6a' },
+    amber: { bg:'#000000', fg:'#ffb300' }, cyan:  { bg:'#000000', fg:'#00e5ff' },
+    blue:  { bg:'#000000', fg:'#6699ff' }, red:   { bg:'#000000', fg:'#ff4444' },
+    paper: { bg:'#f5f0e8', fg:'#2a2a2a' }, white: { bg:'#ffffff', fg:'#111111' }
+  };
+  const CHAR_H = 12;
+  let CHAR_W = 7;
+  function measure() {
+    const tc = document.createElement('canvas').getContext('2d');
+    tc.font = CHAR_H + "px 'DM Mono', monospace";
+    CHAR_W = tc.measureText('M').width || 7;
+  }
+  measure();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
+  RENDERERS.ascii = {
+    name: 'ASCII',
+    params: [
+      { key:'charset', label:'CHARACTER SET', type:'pills', val:'standard', options: Object.keys(CHAR_SETS).map(k => ({ v:k, label:LABELS[k] })) },
+      { key:'scheme', label:'SCHEME', type:'pills', val:'dark', options: Object.keys(SCHEMES).map(k => ({ v:k, label:k.toUpperCase() })) },
+      { key:'cols', label:'COLUMNS', type:'range', min:20, max:120, step:10, val:60 },
+      { key:'color', label:'COLOR', type:'toggle', val:false },
+      { key:'invert', label:'INVERT', type:'toggle', val:true },
+      { key:'bright', label:'BRIGHT', type:'range', min:-100, max:100, step:1, val:0 },
+      { key:'cont', label:'CONTRAST', type:'range', min:.5, max:3, step:.1, val:1, fmt:v => v.toFixed(1) }
+    ],
+    createState() { return { sample: document.createElement('canvas') }; },
+    render(api, out, p, st) {
+      const va = api.viewAspect();
+      const cols = p.cols;
+      const cellW = (p.charset === 'kanji' || p.charset === 'circles') ? CHAR_H : CHAR_W;
+      const cWEst = Math.round(cellW);
+      const rowsEst = Math.max(1, Math.floor(cols * cWEst / CHAR_H / va));
+      const charScale = Math.max(1, Math.ceil(Math.min(window.innerWidth / (cols * cWEst), window.innerHeight / (rowsEst * CHAR_H))));
+      const cW = Math.round(cellW * charScale), cH2 = Math.round(CHAR_H * charScale);
+      const rows = Math.max(1, Math.floor(cols * cW / cH2 / va));
+      if (!api.sampleTo(st.sample, cols, rows)) return;
+      const data = st.sample.getContext('2d').getImageData(0, 0, cols, rows).data;
+      out.width = cols * cW; out.height = rows * cH2;
+      const oc = out.getContext('2d');
+      const sch = SCHEMES[p.scheme];
+      oc.fillStyle = sch.bg; oc.fillRect(0, 0, out.width, out.height);
+      oc.font = cH2 + "px 'DM Mono', monospace";
+      oc.textBaseline = 'top';
+      const chars = CHAR_SETS[p.charset];
+      const lines = [];
+      for (let row = 0; row < rows; row++) {
+        let line = '';
+        for (let col = 0; col < cols; col++) {
+          const i = (row * cols + col) * 4;
+          let r = Math.max(0, Math.min(255, (data[i]   - 128) * p.cont + 128 + p.bright));
+          let g = Math.max(0, Math.min(255, (data[i+1] - 128) * p.cont + 128 + p.bright));
+          let b = Math.max(0, Math.min(255, (data[i+2] - 128) * p.cont + 128 + p.bright));
+          const norm = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+          const ci = p.invert ? Math.floor(norm * (chars.length - 1)) : Math.floor((1 - norm) * (chars.length - 1));
+          const ch = chars[Math.max(0, Math.min(chars.length - 1, ci))];
+          line += ch;
+          if (ch === ' ') continue;
+          oc.fillStyle = p.color ? 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')' : sch.fg;
+          oc.fillText(ch, col * cW, row * cH2);
+        }
+        lines.push(line);
+      }
+      st.text = lines.join('\n');
     }
   };
 })();
